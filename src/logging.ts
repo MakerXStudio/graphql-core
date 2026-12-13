@@ -133,6 +133,8 @@ export const logSubscriptionOperation = <TLogger extends Logger = Logger>({
   logLevel,
   resolveLogger,
   includeDeprecatedElements,
+  adjustQuery,
+  adjustVariables,
 }: {
   id?: string
   args: ExecutionArgs
@@ -144,6 +146,15 @@ export const logSubscriptionOperation = <TLogger extends Logger = Logger>({
    * If true, deprecated schema elements the operation uses are collected and logged.
    */
   includeDeprecatedElements?: boolean
+  /**
+   * Returns the query to log in place of the printed document, e.g. without the values of sensitive input fields.
+   */
+  adjustQuery?: (query: string, args: ExecutionArgs) => string
+  /**
+   * Returns the variables to log in place of the operation's variables, e.g. without sensitive values. Called before
+   * `adjustQuery`. Return a new object: the operation still uses the one it is given.
+   */
+  adjustVariables?: (variables: Record<string, unknown>, args: ExecutionArgs) => Record<string, unknown>
 }) => {
   const logger = resolveLogger
     ? resolveLogger(args.contextValue as GraphQLContext)
@@ -166,13 +177,16 @@ export const logSubscriptionOperation = <TLogger extends Logger = Logger>({
     }
   }
 
+  const variables = adjustVariables && variableValues ? adjustVariables(variableValues, args) : variableValues
+  const query = print(document)
+
   logGraphQLOperation({
     message,
     type: OperationTypeNode.SUBSCRIPTION,
     subscriptionId: id,
     operationName,
-    query: print(document),
-    variables: variableValues,
+    query: adjustQuery ? adjustQuery(query, args) : query,
+    variables,
     result: resultWithoutData,
     deprecatedElements,
     deprecatedElementsTruncated,
