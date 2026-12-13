@@ -298,10 +298,16 @@ describe('useSubscriptionsServer', () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
       const { url, logger } = await startServer({ allowQueriesAndMutations })
       const client = connect(url)
+      // A subscription that runs on the connection throughout. It ends with the close code if the connection closes.
+      const ticks = watchTicks(client, 300)
+      await delay(50)
 
       const result = firstResult(client, { query: 'subscription { echo(text: "secret text" }' })
 
       await expect(result).rejects.toMatchObject([{ message: expect.stringContaining('Syntax Error') }])
+      const watched = await ticks
+      expect(watched.closeCode).toBeUndefined()
+      expect(watched.ticks).toBeGreaterThan(5)
       expect(logger.error).toHaveBeenCalledWith('GraphQL subscriptions server error', {
         id: expect.any(String),
         errors: [expect.objectContaining({ message: expect.stringContaining('Syntax Error') })],
@@ -338,6 +344,37 @@ describe('useSubscriptionsServer', () => {
       )
       expect(adjustVariables.mock.invocationCallOrder[0]).toBeLessThan(adjustQuery.mock.invocationCallOrder[0]!)
     })
+
+    it('leave the query and the variables out of the entry when either throws, and the operation still runs', async () => {
+      const adjustVariables = vi.fn((): Record<string, unknown> => {
+        throw new TypeError("Cannot read properties of null (reading 'password')")
+      })
+      const { url, logger } = await startServer({ adjustQuery: (printed) => printed, adjustVariables })
+
+      const result = await firstResult(connect(url), { query, operationName: 'Echo', variables: { text: 'secret variable' } })
+
+      expect(result).toEqual({ data: { echo: 'secret variable and secret literal' } })
+      expect(logger.warn).toHaveBeenCalledWith('Failed to adjust the subscription operation log entry', {
+        error: expect.any(TypeError),
+        operationName: 'Echo',
+      })
+      const lines = vi.mocked(logger.info).mock.calls.filter(([message]) => message === 'GraphQL operation')
+      expect(lines).toHaveLength(2)
+      for (const [, entry] of lines) {
+        expect(entry).toMatchObject({ operationName: 'Echo' })
+        expect(JSON.stringify(entry)).not.toContain('secret')
+      }
+    })
+
+    it('leaves the query out of the entry when adjustQuery returns null, and still marks an introspection query', async () => {
+      const { url, logger } = await startServer({ allowQueriesAndMutations: true, adjustQuery: () => null })
+
+      await firstResult(connect(url), { query: '{ __schema { queryType { name } } }' })
+
+      const entry = vi.mocked(logger.info).mock.calls.find(([message]) => message === 'GraphQL operation')?.[1]
+      expect(entry).toMatchObject({ isIntrospectionQuery: true })
+      expect(entry).not.toHaveProperty('query')
+    })
   })
 
   describe('adjustErrors', () => {
@@ -369,6 +406,32 @@ describe('useSubscriptionsServer', () => {
       expect(result).toEqual({ errors: [expect.objectContaining({ message: 'Adjusted' })] })
       expect(adjustErrors).toHaveBeenCalledWith([expect.objectContaining({ message: expect.stringContaining('secret') })], payload)
       expect(logger.info).toHaveBeenCalledWith('GraphQL operation', expect.objectContaining({ result: { errors: adjusted } }))
+    })
+
+    it.each([
+      ['returns no errors', () => []],
+      [
+        'throws',
+        () => {
+          throw new Error('adjustErrors failed')
+        },
+      ],
+    ])('sends one fixed error, and keeps the connection open, when it %s', async (_case, adjustErrors) => {
+      const { url, logger } = await startServer({ adjustErrors })
+      const client = connect(url)
+      const ticks = watchTicks(client, 300)
+      await delay(50)
+
+      await expect(firstResult(client, { query: 'subscription { echo(text: "secret text", nope: 1) }' })).rejects.toEqual([
+        expect.objectContaining({ message: 'The operation failed', extensions: { code: 'INTERNAL_SERVER_ERROR' } }),
+      ])
+
+      expect((await ticks).closeCode).toBeUndefined()
+      expect(logger.error).toHaveBeenCalledWith('GraphQL subscriptions server error', {
+        id: expect.any(String),
+        errors: [expect.objectContaining({ message: 'The operation failed' })],
+      })
+      expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain('secret')
     })
 
     it('is not called for a refused operation', async () => {

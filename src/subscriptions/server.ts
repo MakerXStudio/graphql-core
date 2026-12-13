@@ -21,8 +21,8 @@ class SubscriptionRefusedError extends GraphQLError {
 }
 
 // The parsed query, or the syntax error that refuses it. graphql-ws parses the query again when onSubscribe returns
-// nothing, and does not catch a syntax error: its ws handler writes the error with console.error and, outside
-// production, closes the connection with the error message as the reason. Either can quote the query.
+// nothing, and does not catch a syntax error: its ws handler writes the error with console.error and closes the
+// connection with 4500, with the error message as the reason outside production. The message can quote the query.
 const parseQuery = (query: string): DocumentNode | GraphQLError => {
   try {
     return parse(query)
@@ -122,11 +122,13 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
    * Returns the query to write to the operation log in place of the printed document, e.g. without the values of
    * sensitive input fields. The same option of `graphqlOperationLoggingPlugin` does this for the HTTP operation log.
    */
-  adjustQuery?: (query: string, args: ExecutionArgs) => string
+  adjustQuery?: (query: string, args: ExecutionArgs) => string | null | undefined
   /**
    * Returns the variables to write to the operation log, e.g. without sensitive values. Called before `adjustQuery`.
-   * Return a new object: the operation still uses the one it is given. The same option of
-   * `graphqlOperationLoggingPlugin` does this for the HTTP operation log.
+   * Return a new object: the operation still uses the one it is given. The variables are as the client sent them, not
+   * coerced to their types. The same option of `graphqlOperationLoggingPlugin` does this for the HTTP operation log.
+   *
+   * When `adjustQuery` or `adjustVariables` throws, the entry leaves out the query and the variables.
    */
   adjustVariables?: (variables: Record<string, unknown>, args: ExecutionArgs) => Record<string, unknown>
   /**
@@ -135,6 +137,9 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
    *
    * Covers a query that does not parse or validate, the errors of each result, such as a variable that cannot be
    * coerced, and an error that the subscription throws. Not called for an operation the server refuses.
+   *
+   * When it throws, or returns no errors, which graphql-ws cannot send, the operation gets one error with a fixed
+   * message.
    */
   adjustErrors?: (errors: readonly GraphQLError[], operation: SubscribePayload) => readonly GraphQLError[]
 }) {
@@ -172,6 +177,19 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
     schedule()
   }
 
+  // The errors to log and send in place of an operation's errors.
+  const adjustedErrors = (errors: readonly GraphQLError[], payload: SubscribePayload): readonly GraphQLError[] => {
+    if (!adjustErrors) return errors
+    try {
+      const adjusted = adjustErrors(errors, payload)
+      if (adjusted.length) return adjusted
+    } catch (error) {
+      logger.warn('Failed to adjust the errors of a subscription operation', { error, operationName: payload.operationName })
+    }
+    // Not the errors as they were: they may hold the values that adjustErrors removes.
+    return [new GraphQLError('The operation failed', { extensions: { code: 'INTERNAL_SERVER_ERROR' } })]
+  }
+
   // Closes the connection, and keeps graphql-ws from running the operation: it would run it after the
   // close if onSubscribe returned nothing.
   const refuse = (socket: WebSocket) => {
@@ -185,7 +203,7 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
       onError(_ctx, id, payload, errors) {
         // A refusal is already logged, and is not a server error.
         if (errors.every((error) => error instanceof SubscriptionRefusedError)) return
-        const adjusted = adjustErrors ? adjustErrors(errors, payload) : errors
+        const adjusted = adjustedErrors(errors, payload)
         logger.error('GraphQL subscriptions server error', { id, errors: adjusted })
         return adjustErrors ? adjusted.map((error) => error.toJSON()) : undefined
       },
@@ -299,7 +317,7 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
         })
       },
       onNext(_ctx, id, payload, args, result) {
-        const errors = adjustErrors && result.errors?.length ? adjustErrors(result.errors, payload) : undefined
+        const errors = adjustErrors && result.errors?.length ? adjustedErrors(result.errors, payload) : undefined
         logSubscriptionOperation({
           id,
           args,
