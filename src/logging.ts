@@ -133,6 +133,8 @@ export const logSubscriptionOperation = <TLogger extends Logger = Logger>({
   logLevel,
   resolveLogger,
   includeDeprecatedElements,
+  adjustQuery,
+  adjustVariables,
 }: {
   id?: string
   args: ExecutionArgs
@@ -144,6 +146,17 @@ export const logSubscriptionOperation = <TLogger extends Logger = Logger>({
    * If true, deprecated schema elements the operation uses are collected and logged.
    */
   includeDeprecatedElements?: boolean
+  /**
+   * Returns the query to log in place of the printed document, e.g. without the values of sensitive input fields.
+   * `null` or `undefined` leaves the query out of the entry.
+   */
+  adjustQuery?: (query: string, args: ExecutionArgs) => string | null | undefined
+  /**
+   * Returns the variables to log in place of the operation's variables, e.g. without sensitive values. Called before
+   * `adjustQuery`. Return a new object: the operation still uses the one it is given. The variables are as the client
+   * sent them, not coerced to their types.
+   */
+  adjustVariables?: (variables: Record<string, unknown>, args: ExecutionArgs) => Record<string, unknown>
 }) => {
   const logger = resolveLogger
     ? resolveLogger(args.contextValue as GraphQLContext)
@@ -152,6 +165,10 @@ export const logSubscriptionOperation = <TLogger extends Logger = Logger>({
 
   const { operationName, variableValues, document, schema } = args
   const { data, ...resultWithoutData } = result ?? {}
+  const printed = print(document)
+  // Decided from the printed document, because adjustQuery can change the text that logGraphQLOperation checks.
+  const isIntrospection = isIntrospectionQuery(printed)
+  if (isLocalDev && isIntrospection) return
 
   let deprecatedElements: DeprecatedElementUsage[] | undefined
   let deprecatedElementsTruncated: boolean | undefined
@@ -166,13 +183,26 @@ export const logSubscriptionOperation = <TLogger extends Logger = Logger>({
     }
   }
 
+  let query: string | null | undefined
+  let variables: Record<string, unknown> | null | undefined
+  try {
+    variables = adjustVariables && variableValues ? adjustVariables(variableValues, args) : variableValues
+    query = adjustQuery ? adjustQuery(printed, args) : printed
+  } catch (error) {
+    // The entry leaves out the query and the variables rather than log the values the adjustment was meant to remove.
+    logger.warn('Failed to adjust the subscription operation log entry', { error, operationName })
+    query = undefined
+    variables = undefined
+  }
+
   logGraphQLOperation({
     message,
     type: OperationTypeNode.SUBSCRIPTION,
     subscriptionId: id,
     operationName,
-    query: print(document),
-    variables: variableValues,
+    query,
+    variables,
+    isIntrospectionQuery: isIntrospection || undefined,
     result: resultWithoutData,
     deprecatedElements,
     deprecatedElementsTruncated,

@@ -385,6 +385,12 @@ This library includes a `subscriptions` module to provide simple setup using the
 
    Pass `includeDeprecatedElements: true` to add [deprecation usage](#collectdeprecatedelementusage) to the operation log entry as `deprecatedElements`. It is collected once, when the subscription is established, rather than per emitted payload — the usage is a property of the operation, not of each event.
 
+   The server writes an operation log entry when a subscription is established and for each result, with the printed query and the variables. To keep sensitive values out of it, pass the same functions that you pass to the `adjustQuery` and `adjustVariables` options of [`graphqlOperationLoggingPlugin`](https://github.com/MakerXStudio/graphql-apollo-server) for the HTTP log. Each also receives the operation's `ExecutionArgs`.
+
+   Pass `adjustErrors` to change an operation's errors before they are logged and sent to the client, for example to shorten a message that quotes a value of the request. It receives the errors and the operation as the client sent it. It covers a query that does not parse or validate, the errors of each result (such as a variable that cannot be coerced), and an error that the subscription throws. When it throws, or returns no errors, the operation gets one error with the message `The operation failed`.
+
+   A query that does not parse gets its syntax error as an operation error, and the connection stays open. Before 3.7.0, graphql-ws wrote the error with `console.error` and closed the connection, with the error message as the close reason outside production.
+
    By default a connection's token is verified when the connection is established, and again each time the client subscribes on it. A token that no longer verifies then closes the connection with `4403 Forbidden`, and the operation is not run. Subscriptions already running continue until that happens.
 
    To give connections a set lifetime instead, pass `connectionExpiry`. It receives the claims `verifyToken` returned and returns the time the connection ends, in milliseconds since the epoch (or `undefined` for the default behaviour). At that time the connection is closed with `4403`, which ends every subscription running on it, and a time already past refuses the connection. Until then the client may subscribe again without the token being verified again: a connection's token cannot change.

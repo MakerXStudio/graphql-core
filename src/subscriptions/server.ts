@@ -1,7 +1,7 @@
 import type { Logger } from '@makerx/node-common'
 import { pick } from 'es-toolkit/compat'
-import { getOperationAST, GraphQLError, parse, type DocumentNode, type GraphQLSchema } from 'graphql'
-import { CloseCode } from 'graphql-ws'
+import { getOperationAST, GraphQLError, parse, type DocumentNode, type ExecutionArgs, type GraphQLSchema } from 'graphql'
+import { CloseCode, type SubscribePayload } from 'graphql-ws'
 import { useServer } from 'graphql-ws/use/ws'
 import type { Server } from 'http'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -20,17 +20,16 @@ class SubscriptionRefusedError extends GraphQLError {
   }
 }
 
-// The type of the operation the client asked to run, or undefined when graphql-ws must report the
-// document as invalid.
-const operationTypeOf = (query: unknown, operationName: string | null | undefined) => {
-  if (typeof query !== 'string') return undefined
-  let document: DocumentNode
+// The parsed query, or the syntax error that refuses it. graphql-ws parses the query again when onSubscribe returns
+// nothing, and does not catch a syntax error: its ws handler writes the error with console.error and closes the
+// connection with 4500, with the error message as the reason outside production. The message can quote the query.
+const parseQuery = (query: string): DocumentNode | GraphQLError => {
   try {
-    document = parse(query)
-  } catch {
-    return undefined
+    return parse(query)
+  } catch (error) {
+    if (error instanceof GraphQLError) return error
+    throw error
   }
-  return getOperationAST(document, operationName)?.operation
 }
 
 export function useSubscriptionsServer<TLogger extends Logger = Logger>({
@@ -49,6 +48,9 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
   connectionExpiry,
   keepAlive = 12_000,
   allowQueriesAndMutations = false,
+  adjustQuery,
+  adjustVariables,
+  adjustErrors,
 }: {
   schema: GraphQLSchema
   httpServer: Server
@@ -116,6 +118,30 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
    * only when the websocket path applies the same checks.
    */
   allowQueriesAndMutations?: boolean
+  /**
+   * Returns the query to write to the operation log in place of the printed document, e.g. without the values of
+   * sensitive input fields. The same option of `graphqlOperationLoggingPlugin` does this for the HTTP operation log.
+   */
+  adjustQuery?: (query: string, args: ExecutionArgs) => string | null | undefined
+  /**
+   * Returns the variables to write to the operation log, e.g. without sensitive values. Called before `adjustQuery`.
+   * Return a new object: the operation still uses the one it is given. The variables are as the client sent them, not
+   * coerced to their types. The same option of `graphqlOperationLoggingPlugin` does this for the HTTP operation log.
+   *
+   * When `adjustQuery` or `adjustVariables` throws, the entry leaves out the query and the variables.
+   */
+  adjustVariables?: (variables: Record<string, unknown>, args: ExecutionArgs) => Record<string, unknown>
+  /**
+   * Returns the errors to log and to send to the client in place of an operation's errors, e.g. with shorter messages
+   * that do not quote a value of the request. `operation` is the operation as the client sent it.
+   *
+   * Covers a query that does not parse or validate, the errors of each result, such as a variable that cannot be
+   * coerced, and an error that the subscription throws. Not called for an operation the server refuses.
+   *
+   * When it throws, or returns no errors, which graphql-ws cannot send, the operation gets one error with a fixed
+   * message.
+   */
+  adjustErrors?: (errors: readonly GraphQLError[], operation: SubscribePayload) => readonly GraphQLError[]
 }) {
   if (requireAuth && !verifyToken) throw new Error('verifyToken must be supplied when requireAuth is true')
 
@@ -151,6 +177,19 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
     schedule()
   }
 
+  // The errors to log and send in place of an operation's errors.
+  const adjustedErrors = (errors: readonly GraphQLError[], payload: SubscribePayload): readonly GraphQLError[] => {
+    if (!adjustErrors) return errors
+    try {
+      const adjusted = adjustErrors(errors, payload)
+      if (adjusted.length) return adjusted
+    } catch (error) {
+      logger.warn('Failed to adjust the errors of a subscription operation', { error, operationName: payload.operationName })
+    }
+    // Not the errors as they were: they may hold the values that adjustErrors removes.
+    return [new GraphQLError('The operation failed', { extensions: { code: 'INTERNAL_SERVER_ERROR' } })]
+  }
+
   // Closes the connection, and keeps graphql-ws from running the operation: it would run it after the
   // close if onSubscribe returned nothing.
   const refuse = (socket: WebSocket) => {
@@ -161,10 +200,12 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
   return useServer(
     {
       schema,
-      onError(_ctx, id, _payload, errors) {
+      onError(_ctx, id, payload, errors) {
         // A refusal is already logged, and is not a server error.
         if (errors.every((error) => error instanceof SubscriptionRefusedError)) return
-        logger.error('GraphQL subscriptions server error', { id, errors })
+        const adjusted = adjustedErrors(errors, payload)
+        logger.error('GraphQL subscriptions server error', { id, errors: adjusted })
+        return adjustErrors ? adjusted.map((error) => error.toJSON()) : undefined
       },
       onConnect: async (ctx) => {
         const connectionEstablished = 'Subscription connection established'
@@ -241,8 +282,11 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
         }
         const refused = await authorise()
         if (refused) return refused
+        const document = parseQuery(payload.query)
+        if (document instanceof GraphQLError) return [document]
         if (allowQueriesAndMutations) return
-        const operationType = operationTypeOf(payload.query, payload.operationName)
+        // An operationName that selects no operation is left for graphql-ws to report.
+        const operationType = getOperationAST(document, payload.operationName)?.operation
         if (operationType === undefined || operationType === 'subscription') return
         logger.warn('Subscription connection refused a non-subscription operation', {
           operationType,
@@ -268,10 +312,22 @@ export function useSubscriptionsServer<TLogger extends Logger = Logger>({
           logLevel: operationLogLevel,
           resolveLogger: resolveSubscriptionOperationLogger,
           includeDeprecatedElements,
+          adjustQuery,
+          adjustVariables,
         })
       },
-      onNext(_ctx, id, _payload, args, { data, ...result }) {
-        logSubscriptionOperation({ id, args, logLevel: operationLogLevel, result, resolveLogger: resolveSubscriptionOperationLogger })
+      onNext(_ctx, id, payload, args, result) {
+        const errors = adjustErrors && result.errors?.length ? adjustedErrors(result.errors, payload) : undefined
+        logSubscriptionOperation({
+          id,
+          args,
+          logLevel: operationLogLevel,
+          result: errors ? { ...result, errors } : result,
+          resolveLogger: resolveSubscriptionOperationLogger,
+          adjustQuery,
+          adjustVariables,
+        })
+        return errors ? { ...result, errors: errors.map((error) => error.toJSON()) } : undefined
       },
     },
     wsServer,
