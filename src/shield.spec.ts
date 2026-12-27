@@ -1,6 +1,6 @@
 import { makeExecutableSchema } from '@graphql-tools/schema'
 import type { ExecutionResult } from 'graphql'
-import { execute, GraphQLError, parse, subscribe } from 'graphql'
+import { buildSchema as buildGraphQLSchema, execute, GraphQLError, parse, subscribe } from 'graphql'
 import { describe, expect, it, vi } from 'vitest'
 import type { ShieldOptions, ShieldRule } from './shield.js'
 import { allow, applyPermissions, createRule, deny, hasAnyRoleRule, hasAnyScopeRule, hasRoleRule, hasScopeRule } from './shield.js'
@@ -156,6 +156,74 @@ describe('subscriptions', () => {
     expect((await events.next()).value.data).toEqual({ tick: 1 })
     context.active = false
     expect((await events.next()).value.errors[0].extensions.code).toBe('FORBIDDEN')
+  })
+
+  const repeated = { tick: 1 }
+  it.each([
+    ['is a primitive', 1, (event: unknown) => event],
+    ['is the same object', repeated, (event: unknown) => (event as typeof repeated).tick],
+  ])('checks a contextual rule again when the payload of each event %s', async (_, payload, resolve) => {
+    const source = makeExecutableSchema({
+      typeDefs: 'type Query { a: Int } type Subscription { tick: Int }',
+      resolvers: {
+        Subscription: {
+          tick: {
+            subscribe: async function* () {
+              yield payload
+              yield payload
+            },
+            resolve,
+          },
+        },
+      },
+    })
+    const context = { active: true }
+    const isActive = createRule<typeof context>('isActive', { cache: 'contextual' })((_, __, { active }) => active)
+    const events = (await subscribe({
+      schema: applyPermissions(source, {}, { fallbackRule: isActive }),
+      document,
+      contextValue: context,
+    })) as AsyncGenerator<ExecutionResult>
+    expect((await events.next()).value.data).toEqual({ tick: 1 })
+    context.active = false
+    expect((await events.next()).value.errors[0].extensions.code).toBe('FORBIDDEN')
+  })
+
+  it('runs a contextual rule once at subscribe and once for each event', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: 'type Query { a: Int } type Tick { id: Int at: Int } type Subscription { tick: Tick }',
+      resolvers: {
+        Subscription: {
+          tick: {
+            subscribe: async function* () {
+              yield { tick: { id: 1, at: 1 } }
+            },
+          },
+        },
+      },
+    })
+    const fn = vi.fn(() => true)
+    const events = (await subscribe({
+      schema: applyPermissions(source, {}, { fallbackRule: createRule('rule', { cache: 'contextual' })(fn) }),
+      document: parse('subscription { tick { id at } }'),
+      contextValue: {},
+    })) as AsyncGenerator<ExecutionResult>
+    expect(fn).toHaveBeenCalledTimes(1)
+    await events.next()
+    expect(fn).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses at subscribe when the source comes from the root value', async () => {
+    const tick = vi.fn(async function* () {
+      yield { tick: 1 }
+    })
+    const source = buildGraphQLSchema('type Query { a: Int } type Subscription { tick: Int }')
+    const start = (fallbackRule: ShieldRule) =>
+      subscribe({ schema: applyPermissions(source, {}, { fallbackRule }), document, rootValue: { tick }, contextValue: {} })
+    expect(((await start(deny)) as ExecutionResult).errors![0]!.extensions.code).toBe('FORBIDDEN')
+    expect(tick).not.toHaveBeenCalled()
+    const events = (await start(createRule('admit')(() => true))) as AsyncGenerator<ExecutionResult>
+    expect((await events.next()).value.data).toEqual({ tick: 1 })
   })
 })
 

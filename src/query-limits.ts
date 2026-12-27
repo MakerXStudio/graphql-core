@@ -1,4 +1,4 @@
-import type { ASTNode, ValidationRule } from 'graphql'
+import type { ASTNode, ExecutableDefinitionNode, ValidationRule } from 'graphql'
 import { GraphQLError, Kind } from 'graphql'
 
 type Counts = { aliases: number; directives: number; depth: number }
@@ -19,22 +19,35 @@ export type QueryLimitOptions = {
  * A validation rule that refuses an operation over a limit. The counts include the fragments that an operation spreads.
  *
  * Each fragment is counted once and its counts are reused, so fragments that spread each other do not make the check slow.
- * An alias of `__typename` counts as any other alias does. The selections in `__schema` do not count towards the depth.
+ * An alias of `__typename` counts as any other alias does. The selections in `__schema` do not count towards the depth. An
+ * inline fragment adds one level of depth, and a fragment spread adds two.
  */
 export const queryLimitsRule =
   ({ maxAliases, maxDirectives, maxDepth, exposeLimits = true, onReject }: QueryLimitOptions): ValidationRule =>
   (context) => {
     const fragments = new Map<string, Counts>()
-    const countFragment = (name: string): Counts => {
-      const known = fragments.get(name)
-      if (known) return known
-      const none = { aliases: 0, directives: 0, depth: 0 }
-      // Set first, so a cycle ends. GraphQL refuses the cycle with its own error.
-      fragments.set(name, none)
-      const fragment = context.getFragment(name)
-      const counts = fragment ? count(fragment) : none
-      fragments.set(name, counts)
-      return counts
+    const started = new Set<string>()
+    // Counts each fragment after the fragments that it spreads. It uses a stack of its own, because a recursive call for each
+    // fragment of a long chain overflows the call stack.
+    const countFragments = (operation: ExecutableDefinitionNode) => {
+      const stack: { definition: ExecutableDefinitionNode; ready: boolean }[] = [{ definition: operation, ready: false }]
+      for (let entry = stack.pop(); entry; entry = stack.pop()) {
+        const { definition, ready } = entry
+        if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+          const name = definition.name.value
+          if (ready) {
+            fragments.set(name, count(definition))
+            continue
+          }
+          if (started.has(name)) continue
+          started.add(name)
+          stack.push({ definition, ready: true })
+        }
+        for (const spread of context.getFragmentSpreads(definition.selectionSet)) {
+          const fragment = context.getFragment(spread.name.value)
+          if (fragment) stack.push({ definition: fragment, ready: false })
+        }
+      }
     }
     const count = (node: ASTNode): Counts => {
       const total: Counts = {
@@ -42,13 +55,17 @@ export const queryLimitsRule =
         directives: 'directives' in node ? (node.directives?.length ?? 0) : 0,
         depth: 0,
       }
+      // GraphQL refuses an unknown fragment, and a fragment that spreads itself, with its own error.
+      const none = { aliases: 0, directives: 0, depth: 0 }
       const children =
         node.kind === Kind.FRAGMENT_SPREAD
-          ? [countFragment(node.name.value)]
+          ? [fragments.get(node.name.value) ?? none]
           : (('selectionSet' in node && node.selectionSet?.selections) || []).map((child) => {
               const counts = count(child)
               return child.kind === Kind.FIELD && child.name.value === '__schema' ? { ...counts, depth: -1 } : counts
             })
+      for (const variable of ('variableDefinitions' in node && node.variableDefinitions) || [])
+        total.directives += variable.directives?.length ?? 0
       for (const child of children) {
         total.aliases += child.aliases
         total.directives += child.directives
@@ -58,6 +75,7 @@ export const queryLimitsRule =
     }
     return {
       OperationDefinition(operation) {
+        countFragments(operation)
         const found = count(operation)
         const check = (name: QueryLimitName, max: number, value: number) => {
           if (value <= max) return

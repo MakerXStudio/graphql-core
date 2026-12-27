@@ -18,7 +18,7 @@ export type RuleFunction<TContext, TParent, TArgs> = (
 ) => MaybePromise<RuleResult>
 
 export type RuleOptions = {
-  /** `contextual` runs the rule once for each operation, whatever the field. Defaults to `no_cache`. */
+  /** `contextual` runs the rule once for each operation, or each event of a subscription. Defaults to `no_cache`. */
   cache?: 'contextual' | 'no_cache'
 }
 
@@ -36,47 +36,31 @@ const isRule = (value: unknown): value is ShieldRule => typeof value === 'object
 const isPromise = <T>(value: MaybePromise<T>): value is Promise<T> => typeof (value as Promise<T> | undefined)?.then === 'function'
 
 type Results = Map<ShieldRule, MaybePromise<RuleResult>>
-type Scope = { inner: WeakMap<object, Scope>; results: Results }
 
-const createScope = (): Scope => ({ inner: new WeakMap(), results: new Map() })
-
-const contexts = createScope()
-
-function enter(scope: Scope, key: object): Scope {
-  let inner = scope.inner.get(key)
-  if (!inner) {
-    inner = createScope()
-    scope.inner.set(key, inner)
-  }
-  return inner
-}
+const contexts = new WeakMap<object, WeakMap<object, Results>>()
 
 /**
  * The results of the contextual rules for one run of an operation.
  *
  * graphql-js makes one `variableValues` object each time it runs an operation, so two operations that share a context do not
- * share results. GraphQL 17 keeps that object for each event of a subscription, so the event payload is part of the key.
+ * share results. GraphQL 17 keeps that object for all events of a subscription. An event has its own path object for the root
+ * field, whatever its payload, so that is the key in a subscription.
  */
 function resultsOf(context: unknown, info: GraphQLResolveInfo): Results | undefined {
   if (typeof context !== 'object' || context === null) return undefined
-  const run = enter(enter(contexts, context), info.variableValues)
-  const event: unknown = info.operation.operation === 'subscription' ? info.rootValue : undefined
-  return typeof event === 'object' && event !== null ? enter(run, event).results : run.results
+  let root = info.path
+  while (root.prev) root = root.prev
+  const run = info.operation.operation === 'subscription' ? root : info.variableValues
+  let runs = contexts.get(context)
+  if (!runs) contexts.set(context, (runs = new WeakMap()))
+  let results = runs.get(run)
+  if (!results) runs.set(run, (results = new Map()))
+  return results
 }
 
 /**
- * Creates a rule.
+ * Usage: `createRule<GraphQLContext>('isUser')((parent, args, ctx) => ctx.user !== undefined)`
  * @param name The name of the rule in a snapshot of the policy.
- *
- * Usage:
- *
- * const isOwner = createRule<GraphQLContext, { ownerId: string }>('isOwner')(
- *   (parent, _, ctx) => parent.ownerId === ctx.user?.id,
- * )
- *
- * const isAdmin = createRule<GraphQLContext>('isAdmin', { cache: 'contextual' })(
- *   (_, __, ctx) => ctx.user?.roles.includes('admin') === true,
- * )
  */
 export const createRule =
   <TContext, TParent = unknown, TArgs = unknown>(name: string, { cache = 'no_cache' }: RuleOptions = {}) =>
@@ -235,7 +219,6 @@ export function hasAnyRoleRule(...roles: string[]): ShieldRule {
 /**
  * Shield rule that passes when the current user has at least one of the given roles, with an explicit rule name.
  * Prefer this over {@link hasAnyRoleRule} when the role list is large or dynamic and you want a stable name in a snapshot.
- * @param ruleName The name of the rule.
  * @param roles The set of roles, any of which satisfies the rule.
  */
 export function hasAnyRoleRuleWithName(ruleName: string, ...roles: string[]): ShieldRule {

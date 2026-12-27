@@ -61,4 +61,10 @@ describe('applyFieldMiddleware', () => {
   it('throws for a type that the schema does not have', () => {
     expect(() => applyFieldMiddleware(schema, { Nope: record([]) })).toThrow('Nope')
   })
+
+  it('throws for a type that is not an object type, and for a type with no middleware', () => {
+    const withInterface = makeExecutableSchema({ typeDefs: 'interface Node { id: Int } type Query implements Node { id: Int }' })
+    expect(() => applyFieldMiddleware(withInterface, { Node: record([]) })).toThrow('Node')
+    expect(() => applyFieldMiddleware(schema, { Item: undefined as unknown as FieldMiddleware })).toThrow('Item')
+  })
 })

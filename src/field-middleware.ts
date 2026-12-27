@@ -1,6 +1,6 @@
 import { mapSchema, MapperKind } from '@graphql-tools/utils'
 import type { GraphQLFieldResolver, GraphQLResolveInfo, GraphQLSchema } from 'graphql'
-import { defaultFieldResolver } from 'graphql'
+import { defaultFieldResolver, isObjectType } from 'graphql'
 
 /** Runs around a field. It calls `resolve` to go on, or throws to refuse. */
 export type FieldMiddleware<TContext = any, TParent = any, TArgs = any> = (
@@ -14,8 +14,14 @@ export type FieldMiddleware<TContext = any, TParent = any, TArgs = any> = (
 /** Middleware for each object type, by name. */
 export type FieldMiddlewareMap<TContext = any> = Record<string, FieldMiddleware<TContext>>
 
-/** Returns a copy of the schema that wraps `resolve` and `subscribe` of each field that `select` picks. */
+/**
+ * Returns a copy of the schema that wraps `resolve` and `subscribe` of each field that `select` picks.
+ *
+ * A field with no resolver gets the default resolver of graphql-js, so a custom `fieldResolver` or `subscribeFieldResolver` of
+ * the executor does not apply to a wrapped field.
+ */
 export function wrapFields(schema: GraphQLSchema, select: (type: string, field: string) => FieldMiddleware | undefined): GraphQLSchema {
+  const subscriptionType = schema.getSubscriptionType()?.name
   return mapSchema(schema, {
     [MapperKind.OBJECT_FIELD]: (config, field, type) => {
       const middleware = select(type, field)
@@ -27,7 +33,7 @@ export function wrapFields(schema: GraphQLSchema, select: (type: string, field: 
       return {
         ...config,
         resolve: wrap(config.resolve ?? defaultFieldResolver),
-        ...(config.subscribe && { subscribe: wrap(config.subscribe) }),
+        ...(type === subscriptionType && { subscribe: wrap(config.subscribe ?? defaultFieldResolver) }),
       }
     },
   })
@@ -36,6 +42,9 @@ export function wrapFields(schema: GraphQLSchema, select: (type: string, field: 
 /** Wraps every field, or every field of the named types. */
 export function applyFieldMiddleware(schema: GraphQLSchema, middleware: FieldMiddleware | FieldMiddlewareMap): GraphQLSchema {
   if (typeof middleware === 'function') return wrapFields(schema, () => middleware)
-  for (const type of Object.keys(middleware)) if (!schema.getType(type)) throw new Error(`The middleware names an unknown type: ${type}`)
+  for (const [type, value] of Object.entries(middleware)) {
+    if (!isObjectType(schema.getType(type))) throw new Error(`The middleware names ${type}, which is not an object type of the schema`)
+    if (typeof value !== 'function') throw new Error(`The middleware of ${type} is not a function`)
+  }
   return wrapFields(schema, (type) => (Object.hasOwn(middleware, type) ? middleware[type] : undefined))
 }

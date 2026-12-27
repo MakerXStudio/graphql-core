@@ -226,9 +226,9 @@ A field uses the first of these rules that exists:
 | `debug`         | Returns the error that a rule throws, in place of `fallbackError`. A rule that throws always refuses access. |
 
 - `applyPermissions` throws when the rules name a type or a field that the schema does not have, or when a listed field has no rule.
-- A subscription field is checked when the client subscribes, before the source starts, and again for each event.
+- A subscription field is checked when the client subscribes, before the source starts, and again for each event. At subscribe, `parent` is the root value of the operation. For an event, `parent` is the payload.
 - An error that a resolver throws passes through unchanged.
-- A rule serialises as `{ name, cache }`, so a snapshot test of the rules shows each change to the policy.
+- A rule serialises as `{ name, cache }`, so a snapshot test shows which rule each field has. It does not show a change to what a rule checks.
 
 ### Role and scope rules
 
@@ -256,7 +256,7 @@ const isAdmin = createRule<GraphQLContext>('isAdmin', { cache: 'contextual' })((
 
 The function returns `true` to admit the caller. `false` refuses with `fallbackError`, and an `Error` or a string refuses with that error.
 
-A rule with `cache: 'contextual'` runs once for each operation, whatever the field. Use it for a rule that reads only the context. The default, `no_cache`, runs the rule for each field.
+A rule with `cache: 'contextual'` runs once for each operation, whatever the field. In a subscription, it runs once at subscribe and once for each event. Use it for a rule that reads only the context. The default, `no_cache`, runs the rule for each field.
 
 There is no `and`, `or` or `not`. To combine conditions, write one rule that checks them all.
 
@@ -264,17 +264,18 @@ There is no `and`, `or` or `not`. To combine conditions, write one rule that che
 
 v4 does not use graphql-shield or graphql-middleware. Remove both, and any patch or override of them.
 
-| v3                                                                   | v4                                                     |
-| -------------------------------------------------------------------- | ------------------------------------------------------ |
-| `applyMiddleware(schema, createShieldSchema(rules, options))`        | `applyPermissions(schema, rules, options)`             |
-| `fallbackRule` is optional, and an unlisted field is open without it | `fallbackRule` is required                             |
-| `allowExternalErrors`                                                | Removed. The error of a resolver always passes through |
-| `fallbackError` as a function or a string                            | An `Error`                                             |
-| `createRule()(fn)`                                                   | `createRule(name)(fn)`                                 |
-| `cache: 'strict'` or a function                                      | Removed. Use `contextual` or `no_cache`                |
-| `and`, `or`, `chain`, `race`, `not` and `combineRuleWithAll`         | One rule, such as `hasAnyRoleRule`                     |
-| `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                 |
-| CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later             |
+| v3                                                                   | v4                                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `applyMiddleware(schema, createShieldSchema(rules, options))`        | `applyPermissions(schema, rules, options)`                  |
+| `fallbackRule` is optional, and an unlisted field is open without it | `fallbackRule` is required                                  |
+| `allowExternalErrors`                                                | Removed. The error of a resolver always passes through      |
+| `fallbackError` as a function or a string                            | An `Error`                                                  |
+| The rule of a subscription field can run for each event only         | It also runs at subscribe, where `parent` is the root value |
+| `createRule()(fn)`                                                   | `createRule(name)(fn)`                                      |
+| `cache: 'strict'` or a function                                      | Removed. Use `contextual` or `no_cache`                     |
+| `and`, `or`, `chain`, `race`, `not` and `combineRuleWithAll`         | One rule, such as `hasAnyRoleRule`                          |
+| `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                      |
+| CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later                  |
 
 A CommonJS project can still load v4, because Node.js 22.18 can load an ES module with `require()`. In TypeScript, set `module` to `nodenext` or `node20`. On GraphQL 16, `commonjs` works too. With `node16`, TypeScript refuses the import.
 
@@ -345,15 +346,15 @@ const server = new ApolloServer({
 })
 ```
 
-| Option          | Description                                                             |
-| --------------- | ----------------------------------------------------------------------- |
-| `maxAliases`    | The most aliases in an operation, with those of `__typename`.           |
-| `maxDirectives` | The most directives in an operation.                                    |
-| `maxDepth`      | The most levels in an operation. The fields of `__schema` do not count. |
-| `exposeLimits`  | Puts the limit and the count in the error message. Defaults to `true`.  |
-| `onReject`      | Runs for each limit that an operation exceeds, for example to log it.   |
+| Option          | Description                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `maxAliases`    | The most aliases in an operation, with those of `__typename`.                                                                              |
+| `maxDirectives` | The most directives in an operation.                                                                                                       |
+| `maxDepth`      | The most levels in an operation. An inline fragment adds one level, and a fragment spread adds two. The fields of `__schema` do not count. |
+| `exposeLimits`  | Puts the limit and the count in the error message. Defaults to `true`.                                                                     |
+| `onReject`      | Runs for each limit that an operation exceeds, for example to log it.                                                                      |
 
-The counts include the fragments that an operation spreads, each time it spreads them. To limit the size of a document, use the `maxTokens` option of the GraphQL parser.
+The counts include the fragments that an operation spreads, each time it spreads them. They do not limit the size of a document. For that, limit the size of the request body. The `maxTokens` option of the GraphQL parser limits the number of tokens.
 
 ## Logging
 
