@@ -31,6 +31,28 @@ export type ShieldRule = {
   readonly [evaluate]: RuleFunction<any, any, any>
 }
 
+/** A class, because a deep merge such as `lodash.merge` copies a plain object without its symbol key. */
+class Rule implements ShieldRule {
+  readonly name: string
+  readonly cache: ShieldRule['cache']
+  readonly [evaluate]: RuleFunction<any, any, any>
+
+  constructor(name: string, cache: ShieldRule['cache'], fn: RuleFunction<any, any, any>) {
+    this.name = name
+    this.cache = cache
+    this[evaluate] = (parent, args, context, info) => {
+      const results = cache === 'contextual' ? resultsOf(context, info) : undefined
+      if (!results) return fn(parent, args, context, info)
+      let result = results.get(this)
+      if (result === undefined) {
+        result = fn(parent, args, context, info)
+        results.set(this, result)
+      }
+      return result
+    }
+  }
+}
+
 const isRule = (value: unknown): value is ShieldRule => typeof value === 'object' && value !== null && evaluate in value
 
 const isPromise = <T>(value: MaybePromise<T>): value is Promise<T> => typeof (value as Promise<T> | undefined)?.then === 'function'
@@ -64,23 +86,8 @@ function resultsOf(context: unknown, info: GraphQLResolveInfo): Results | undefi
  */
 export const createRule =
   <TContext, TParent = unknown, TArgs = unknown>(name: string, { cache = 'no_cache' }: RuleOptions = {}) =>
-  (fn: RuleFunction<TContext, TParent, TArgs>): ShieldRule => {
-    const rule: ShieldRule = {
-      name,
-      cache,
-      [evaluate]: (parent, args, context, info) => {
-        const results = cache === 'contextual' ? resultsOf(context, info) : undefined
-        if (!results) return fn(parent, args, context, info)
-        let result = results.get(rule)
-        if (result === undefined) {
-          result = fn(parent, args, context, info)
-          results.set(rule, result)
-        }
-        return result
-      },
-    }
-    return rule
-  }
+  (fn: RuleFunction<TContext, TParent, TArgs>): ShieldRule =>
+    new Rule(name, cache, fn)
 
 /** Admits every caller. */
 export const allow = createRule('allow')(() => true)

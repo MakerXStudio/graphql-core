@@ -1,4 +1,5 @@
 import { makeExecutableSchema } from '@graphql-tools/schema'
+import { merge } from 'es-toolkit/compat'
 import type { ExecutionResult } from 'graphql'
 import { buildSchema as buildGraphQLSchema, execute, GraphQLError, parse, subscribe } from 'graphql'
 import { describe, expect, it, vi } from 'vitest'
@@ -277,6 +278,14 @@ describe('role and scope rules', () => {
     expect((await run(schema, '{ a }', { user })).data).toEqual({ a: admits ? 1 : null })
     expect((await run(schema, '{ a }', {})).data).toEqual({ a: null })
   })
+})
+
+it('keeps the rules through a deep merge', async () => {
+  const rules = merge({}, { Query: { '*': deny, a: deny } }, { Query: { a: allow } })
+  expect(rules.Query['*']).toBe(deny)
+  const schema = applyPermissions(buildSchema(), rules, { fallbackRule: deny })
+  expect(await execute({ schema, document: parse('{ a }') })).toEqual({ data: { a: 1 } })
+  expect((await execute({ schema, document: parse('{ b }') })).errors).toHaveLength(1)
 })
 
 it('serialises the rules as their names and caches', () => {

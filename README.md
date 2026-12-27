@@ -264,18 +264,19 @@ There is no `and`, `or` or `not`. To combine conditions, write one rule that che
 
 v4 does not use graphql-shield or graphql-middleware. Remove both, and any patch or override of them.
 
-| v3                                                                   | v4                                                          |
-| -------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `applyMiddleware(schema, createShieldSchema(rules, options))`        | `applyPermissions(schema, rules, options)`                  |
-| `fallbackRule` is optional, and an unlisted field is open without it | `fallbackRule` is required                                  |
-| `allowExternalErrors`                                                | Removed. The error of a resolver always passes through      |
-| `fallbackError` as a function or a string                            | An `Error`                                                  |
-| The rule of a subscription field can run for each event only         | It also runs at subscribe, where `parent` is the root value |
-| `createRule()(fn)`                                                   | `createRule(name)(fn)`                                      |
-| `cache: 'strict'` or a function                                      | Removed. Use `contextual` or `no_cache`                     |
-| `and`, `or`, `chain`, `race`, `not` and `combineRuleWithAll`         | One rule, such as `hasAnyRoleRule`                          |
-| `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                      |
-| CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later                  |
+| v3                                                                   | v4                                                                      |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `applyMiddleware(schema, createShieldSchema(rules, options))`        | `applyPermissions(schema, rules, options)`                              |
+| `fallbackRule` is optional, and an unlisted field is open without it | `fallbackRule` is required                                              |
+| `allowExternalErrors`                                                | Removed. The error of a resolver always passes through                  |
+| `fallbackError` as a function or a string                            | An `Error`                                                              |
+| The rule of a subscription field can run for each event only         | It also runs at subscribe, where `parent` is the root value             |
+| `createRule()(fn)`                                                   | `createRule(name)(fn)`                                                  |
+| `cache: 'strict'` or a function                                      | Removed. Use `contextual` or `no_cache`                                 |
+| `and`, `or`, `chain`, `race`, `not` and `combineRuleWithAll`         | One rule, such as `hasAnyRoleRule`                                      |
+| `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                                  |
+| graphql-armor, for the query limits                                  | `queryLimitsRule`. Its error messages do not start with `Syntax Error:` |
+| CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later                              |
 
 A CommonJS project can still load v4, because Node.js 22.18 can load an ES module with `require()`. In TypeScript, set `module` to `nodenext` or `node20`. On GraphQL 16, `commonjs` works too. With `node16`, TypeScript refuses the import.
 
