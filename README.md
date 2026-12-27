@@ -276,7 +276,27 @@ v4 does not use graphql-shield or graphql-middleware. Remove both, and any patch
 | `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                 |
 | CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later             |
 
-A CommonJS project can still load v4, because Node.js 22.18 can load an ES module with `require()`. In TypeScript, set `module` to `nodenext` or `node20`. With `node16`, TypeScript refuses the import.
+A CommonJS project can still load v4, because Node.js 22.18 can load an ES module with `require()`. In TypeScript, set `module` to `nodenext` or `node20`. On GraphQL 16, `commonjs` works too. With `node16`, TypeScript refuses the import.
+
+#### Jest in a CommonJS project
+
+Jest can load v4 on Node.js 24.9 or later, with the `--experimental-vm-modules` flag. The Jest config does not change. This is tested with Jest 30.4 and 30.5.
+
+```sh
+NODE_OPTIONS=--experimental-vm-modules npx jest
+```
+
+On an earlier version of Node.js, leave the flag out and let Jest transform the package to CommonJS:
+
+```ts
+transform: {
+  '@makerx/graphql-core/.+\\.mjs$': ['ts-jest', { tsconfig: { allowJs: true, module: 'commonjs' }, diagnostics: false }],
+  // the transforms of the project
+},
+transformIgnorePatterns: ['node_modules/(?!@makerx/graphql-core/)'],
+```
+
+`jest.spyOn` can fail on an export of the package, with `Cannot redefine property`. Use `jest.mock` with a factory instead.
 
 ### Authorization errors
 
