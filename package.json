@@ -29,8 +29,10 @@
     "build:2-check-types": "tsc -p tsconfig.json",
     "build:3-build": "rollup -c --configPlugin typescript",
     "build:4-copy-pkg-json": "tstk copy-package-json -c",
-    "build:5-copy-readme": "node -e \"require('fs').copyFileSync('README.md', 'dist/README.md')\"",
-    "build:6-check-exports": "attw --pack dist --profile esm-only",
+    "build:5-default-exports": "node scripts/use-default-exports.mjs",
+    "build:6-copy-readme": "node -e \"require('fs').copyFileSync('README.md', 'dist/README.md')\"",
+    "build:7-check-exports": "attw --pack dist --profile esm-only",
+    "build:8-check-require": "node scripts/check-require.cjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:ci": "vitest run --coverage --reporter junit --outputFile test-results.xml"

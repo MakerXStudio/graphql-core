@@ -276,6 +276,8 @@ v4 does not use graphql-shield or graphql-middleware. Remove both, and any patch
 | `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                 |
 | CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later             |
 
+A CommonJS project can still load v4, because Node.js 22.18 can load an ES module with `require()`. In TypeScript, set `module` to `nodenext` or `node20`. With `node16`, TypeScript refuses the import.
+
 ### Authorization errors
 
 The `unauthorised` module provides shared helpers for producing forbidden errors, which `applyPermissions` and resolvers use.
