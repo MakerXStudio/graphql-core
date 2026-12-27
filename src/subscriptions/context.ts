@@ -1,10 +1,10 @@
 import type { Logger } from '@makerx/node-common'
 import { pick } from 'es-toolkit/compat'
 import type { IncomingMessage } from 'http'
-import { User } from '../User'
-import type { CreateRequestLogger, GraphQLContext, JwtPayload, RequestInfo, RequestInfoLogKey } from '../context'
-import { buildConnectRequestInfo } from '../request-info'
-import { defaultExtractSubscriptionToken } from './utils'
+import { User } from '../User.js'
+import type { CreateRequestLogger, GraphQLContext, JwtPayload, RequestInfo, RequestInfoLogKey } from '../context.js'
+import { buildConnectRequestInfo } from '../request-info.js'
+import { defaultExtractSubscriptionToken } from './utils.js'
 
 export interface SubscriptionContextInput {
   connectRequest: IncomingMessage

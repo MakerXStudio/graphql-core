@@ -1,9 +1,9 @@
 import type { Logger } from '@makerx/node-common'
 import type { IncomingMessage } from 'http'
 import { describe, expect, it, vi } from 'vitest'
-import type { JwtPayload } from '../context'
-import { User } from '../User'
-import { createSubscriptionContextFactory } from './context'
+import type { JwtPayload } from '../context.js'
+import { User } from '../User.js'
+import { createSubscriptionContextFactory } from './context.js'
 
 type Headers = Record<string, string | string[] | undefined>
 

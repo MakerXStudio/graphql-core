@@ -1,7 +1,7 @@
 import type { Logger } from '@makerx/node-common'
 import { describe, expect, it, vi } from 'vitest'
-import type { DeprecatedElementUsage } from './deprecation'
-import { logGraphQLOperation } from './logging'
+import type { DeprecatedElementUsage } from './deprecation.js'
+import { logGraphQLOperation } from './logging.js'
 
 const makeLogger = () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), verbose: vi.fn(), debug: vi.fn() }) satisfies Logger
 

@@ -1,6 +1,6 @@
 import type { TypedDocumentNode } from '@graphql-typed-document-node/core'
 import { parse, subscribe, type DocumentNode, type ExecutionResult, type GraphQLSchema } from 'graphql'
-import type { AnyGraphqlContext } from '../context'
+import type { AnyGraphqlContext } from '../context.js'
 
 export type VariableValues = { [key: string]: any }
 

@@ -178,32 +178,30 @@ const createContext = createContextFactory({
 
 ## Shield (authorization)
 
-The `shield` module provides typed helpers around [graphql-shield](https://the-guild.dev/graphql/shield) for defining authorization middleware against your generated `Resolvers` type.
+The `shield` module checks a rule before each field of your schema resolves. One set of rules holds the access policy of the API, apart from the resolvers, and TypeScript checks it against your generated `Resolvers` type.
 
-`graphql-shield` is an optional peer dependency — install it only if you use this module:
+The `shield` and `field-middleware` modules need `@graphql-tools/utils`, an optional peer dependency. GraphQL 17 needs version 13 or later:
 
 ```sh
-npm i graphql-shield
+npm i @graphql-tools/utils
 ```
 
-### createShieldSchema
+### applyPermissions
 
-Builds a shield middleware with a schema typed against your resolver map, so field-level rule wiring is checked by the TypeScript compiler.
+Returns a copy of the schema that checks the rule of each field.
 
 ```ts
-import { Resolvers } from '../generated/types'
-import { or } from 'graphql-shield'
-import { applyMiddleware } from 'graphql-middleware'
-import { createShieldSchema, hasRoleRule, unauthorisedError } from '@makerx/graphql-core'
+import type { Resolvers } from '../generated/types'
+import { applyPermissions, hasAnyRoleRule, hasRoleRule } from '@makerx/graphql-core/shield'
 
 const isCoordinator = hasRoleRule('coordinator')
 const isSystemAdmin = hasRoleRule('system-admin')
-const isAuthorisedUser = or(isCoordinator, isSystemAdmin)
+const isAuthorisedUser = hasAnyRoleRule('coordinator', 'system-admin')
 
-const shieldSchema = createShieldSchema<Resolvers>(
+const schema = applyPermissions<Resolvers>(
+  makeExecutableSchema({ ... }),
   {
     Query: {
-      '*': isAuthorisedUser,
       user: isCoordinator,
     },
     Mutation: {
@@ -211,67 +209,76 @@ const shieldSchema = createShieldSchema<Resolvers>(
       createUser: isSystemAdmin,
     },
   },
-  { fallbackRule: isAuthorisedUser, fallbackError: unauthorisedError() },
+  { fallbackRule: isAuthorisedUser },
 )
-
-const schema = applyMiddleware(makeExecutableSchema({ ... }), shieldSchema)
 ```
 
-The `'*'` key at each object level is a fallback rule applied to any field at that level without an explicit rule.
+A field uses the first of these rules that exists:
 
-The wrapper defaults `allowExternalErrors: true`; the full shield options object (second argument) is forwarded to `shield(...)` and can override it.
+1. The rule of the field.
+2. The `'*'` rule of its type.
+3. `fallbackRule`, which is required, so a field that nobody listed still has a rule.
 
-#### v3 breaking change: no default fallback rule
+| Option          | Description                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `fallbackRule`  | The rule of each field that the rules do not list.                                                           |
+| `fallbackError` | The error of a refused field. Defaults to `unauthorisedError()`.                                             |
+| `debug`         | Returns the error that a rule throws, in place of `fallbackError`. A rule that throws always refuses access. |
 
-Prior to v3 this wrapper defaulted `fallbackRule` to `allow` — fields not covered by the schema were open by default. v3 removes that default and the wrapper no longer makes that choice for you. Without an explicit `fallbackRule`, graphql-shield's own default (`allow`) still applies, so behaviour is unchanged when no options are passed, but if you want a deny-by-default posture you should now pass an explicit `fallbackRule` (commonly your auth-check rule) along with a `fallbackError`.
-
-The second argument also changed from a bare `ShieldRule` to the full shield options object:
-
-```ts
-// v2
-createShieldSchema<Resolvers>(schema, isAuthorisedUser)
-
-// v3
-createShieldSchema<Resolvers>(schema, { fallbackRule: isAuthorisedUser, fallbackError: unauthorisedError() })
-```
+- `applyPermissions` throws when the rules name a type or a field that the schema does not have, or when a listed field has no rule.
+- A subscription field is checked when the client subscribes, before the source starts, and again for each event.
+- An error that a resolver throws passes through unchanged.
+- A rule serialises as `{ name, cache }`, so a snapshot test of the rules shows each change to the policy.
 
 ### Role and scope rules
 
-Convenience builders that read `ctx.user.roles` / `ctx.user.scopes`. All use graphql-shield's `'contextual'` cache so the result is reused across fields within a request.
+These functions create rules that read `ctx.user.roles` and `ctx.user.scopes`. Each uses the `contextual` cache.
 
-| Helper                                   | Description                                                                   |
-| ---------------------------------------- | ----------------------------------------------------------------------------- |
-| `hasRoleRule(role, ruleName?)`           | Passes when `user.roles` includes `role`.                                     |
-| `hasAnyRoleRule(...roles)`               | Passes when `user.roles` includes at least one of `roles`.                    |
-| `hasAnyRoleRuleWithName(name, ...roles)` | Same, with an explicit rule name / cache key for large or dynamic role lists. |
-| `hasScopeRule(scope)`                    | Passes when `user.scopes` includes `scope`.                                   |
-| `hasAnyScopeRule(...scopes)`             | Passes when `user.scopes` includes at least one of `scopes`.                  |
+| Helper                                   | Description                                                         |
+| ---------------------------------------- | ------------------------------------------------------------------- |
+| `hasRoleRule(role, ruleName?)`           | Passes when `user.roles` includes `role`.                           |
+| `hasAnyRoleRule(...roles)`               | Passes when `user.roles` includes at least one of `roles`.          |
+| `hasAnyRoleRuleWithName(name, ...roles)` | The same, with a rule name that you choose. Use it for a long list. |
+| `hasScopeRule(scope)`                    | Passes when `user.scopes` includes `scope`.                         |
+| `hasAnyScopeRule(...scopes)`             | Passes when `user.scopes` includes at least one of `scopes`.        |
+
+The module also exports `allow` and `deny`.
 
 ### createRule
 
-Strongly typed wrapper around graphql-shield's `rule(...)`. Mirrors the underlying call signature — `createRule(name?, options?)(fn)` — but types `parent`, `args` and `ctx` on `fn` to your generics instead of `any`.
+Creates a rule from a function. The generics are `<TContext, TParent = unknown, TArgs = unknown>`.
 
 ```ts
-const isOwner = createRule<GraphQLContext, { ownerId: string }>()((parent, _, ctx) => parent.ownerId === ctx.user?.id)
+const isOwner = createRule<GraphQLContext, { ownerId: string }>('isOwner')((parent, _, ctx) => parent.ownerId === ctx.user?.id)
 
 const isAdmin = createRule<GraphQLContext>('isAdmin', { cache: 'contextual' })((_, __, ctx) => ctx.user?.roles.includes('admin') === true)
 ```
 
-Generics are `<TContext, TParent = unknown, TArgs = unknown>`. The `name` and `options` arguments are forwarded verbatim to graphql-shield's `rule`.
+The function returns `true` to admit the caller. `false` refuses with `fallbackError`, and an `Error` or a string refuses with that error.
 
-### combineRuleWithAll
+A rule with `cache: 'contextual'` runs once for each operation, whatever the field. Use it for a rule that reads only the context. The default, `no_cache`, runs the rule for each field.
 
-Composes a rule with every rule in an existing shield schema via a combinator (`and` | `or` | `chain` | `race`). Useful for post-hoc gating — e.g. bolting a "not blocked" check onto an existing schema without touching each field:
+There is no `and`, `or` or `not`. To combine conditions, write one rule that checks them all.
 
-```ts
-import { chain } from 'graphql-shield'
+### Move from v3
 
-const gated = combineRuleWithAll(shieldSchema, accountNotBlocked, chain)
-```
+v4 does not use graphql-shield or graphql-middleware. Remove both, and any patch or override of them.
+
+| v3                                                                   | v4                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------ |
+| `applyMiddleware(schema, createShieldSchema(rules, options))`        | `applyPermissions(schema, rules, options)`             |
+| `fallbackRule` is optional, and an unlisted field is open without it | `fallbackRule` is required                             |
+| `allowExternalErrors`                                                | Removed. The error of a resolver always passes through |
+| `fallbackError` as a function or a string                            | An `Error`                                             |
+| `createRule()(fn)`                                                   | `createRule(name)(fn)`                                 |
+| `cache: 'strict'` or a function                                      | Removed. Use `contextual` or `no_cache`                |
+| `and`, `or`, `chain`, `race`, `not` and `combineRuleWithAll`         | One rule, such as `hasAnyRoleRule`                     |
+| `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                 |
+| CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later             |
 
 ### Authorization errors
 
-The `unauthorised` module provides shared helpers for producing forbidden errors used by the shield wrapper and by resolvers.
+The `unauthorised` module provides shared helpers for producing forbidden errors, which `applyPermissions` and resolvers use.
 
 | Helper                                     | Description                                                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
@@ -283,6 +290,48 @@ The `unauthorised` module provides shared helpers for producing forbidden errors
 permissionInvariant(ctx.user?.id === record.ownerId, 'Only the owner can edit this record')
 // past this line, TypeScript knows the condition held
 ```
+
+## Field middleware
+
+`applyFieldMiddleware` returns a copy of the schema that runs a function around fields, for work such as access checks or error masking.
+
+```ts
+import { applyFieldMiddleware } from '@makerx/graphql-core/field-middleware'
+
+const schema = applyFieldMiddleware(baseSchema, {
+  Mutation: (resolve, parent, args, context, info) => {
+    if (context.tenant.suspended) throw new Error('The tenant is suspended')
+    return resolve(parent, args, context, info)
+  },
+})
+```
+
+- Give a map of object types to wrap their fields, or one function to wrap every field.
+- The middleware that you apply last runs first.
+- For a subscription field, the middleware runs when the client subscribes and again for each event.
+
+## Query limits
+
+`queryLimitsRule` is a validation rule that refuses an operation with too many aliases or directives, or with too much depth.
+
+```ts
+import { queryLimitsRule } from '@makerx/graphql-core'
+
+const server = new ApolloServer({
+  schema,
+  validationRules: [queryLimitsRule({ maxAliases: 15, maxDirectives: 50, maxDepth: 10 })],
+})
+```
+
+| Option          | Description                                                             |
+| --------------- | ----------------------------------------------------------------------- |
+| `maxAliases`    | The most aliases in an operation, with those of `__typename`.           |
+| `maxDirectives` | The most directives in an operation.                                    |
+| `maxDepth`      | The most levels in an operation. The fields of `__schema` do not count. |
+| `exposeLimits`  | Puts the limit and the count in the error message. Defaults to `true`.  |
+| `onReject`      | Runs for each limit that an operation exceeds, for example to log it.   |
+
+The counts include the fragments that an operation spreads, each time it spreads them. To limit the size of a document, use the `maxTokens` option of the GraphQL parser.
 
 ## Logging
 

@@ -5,10 +5,10 @@ import { CloseCode, type SubscribePayload } from 'graphql-ws'
 import { useServer } from 'graphql-ws/use/ws'
 import type { Server } from 'http'
 import { WebSocketServer, type WebSocket } from 'ws'
-import type { GraphQLContext, JwtPayload } from '../context'
-import { logSubscriptionOperation } from '../logging'
-import type { CreateSubscriptionContext, ExtractSubscriptionToken } from './context'
-import { defaultExtractSubscriptionToken, getHost } from './utils'
+import type { GraphQLContext, JwtPayload } from '../context.js'
+import { logSubscriptionOperation } from '../logging.js'
+import type { CreateSubscriptionContext, ExtractSubscriptionToken } from './context.js'
+import { defaultExtractSubscriptionToken, getHost } from './utils.js'
 
 // The longest delay setTimeout accepts. A connection that ends later than this is timed in steps.
 const maxTimeoutMs = 2 ** 31 - 1

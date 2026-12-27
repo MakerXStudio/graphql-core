@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractAnonymousOperationName, isIntrospectionQuery } from './operation'
+import { extractAnonymousOperationName, isIntrospectionQuery } from './operation.js'
 
 describe('extractAnonymousOperationName', () => {
   it('defaults to "query" when no operation keyword is present', () => {
