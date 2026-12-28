@@ -260,11 +260,23 @@ The function returns `true` to admit the caller. `false` refuses with `fallbackE
 
 A rule with `cache: 'contextual'` runs once for each operation, whatever the field. In a subscription, it runs once at subscribe and once for each event. Use it for a rule that reads only the context. The default, `no_cache`, runs the rule for each field.
 
-There is no `and`, `or` or `not`. To combine conditions, write one rule that checks them all.
+There is no `and`, `or` or `not`. To combine conditions, write one rule that checks them all:
+
+```ts
+const canPublish = createRule<GraphQLContext>('canPublish', { cache: 'contextual' })(
+  (_, __, { user }) => user?.roles.includes('editor') === true && user.scopes.includes('publish'),
+)
+```
+
+### Why v4 replaces graphql-shield
+
+graphql-shield last had a release in November 2022, and graphql-middleware in July 2023. Neither declares support for GraphQL 17, which Apollo Server 6 needs. Both also need patches: graphql-shield calls a function that Node.js removed, and graphql-middleware does not check a rule at `subscribe`.
+
+The module keeps the name `shield` and the same shape of rules, so most policies move without a rewrite.
 
 ### Move from v3
 
-v4 does not use graphql-shield or graphql-middleware. Remove both, and any patch or override of them.
+Remove graphql-shield and graphql-middleware, and any patch or override of them.
 
 | v3                                                                   | v4                                                                      |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -275,7 +287,8 @@ v4 does not use graphql-shield or graphql-middleware. Remove both, and any patch
 | The rule of a subscription field can run for each event only         | It also runs at subscribe, where `parent` is the root value             |
 | `createRule()(fn)`                                                   | `createRule(name)(fn)`                                                  |
 | `cache: 'strict'` or a function                                      | Removed. Use `contextual` or `no_cache`                                 |
-| `and`, `or`, `chain`, `race`, `not` and `combineRuleWithAll`         | One rule, such as `hasAnyRoleRule`                                      |
+| `or` and `race`                                                      | `hasAnyRoleRule` or `hasAnyScopeRule`, or one rule from `createRule`    |
+| `and`, `chain`, `not` and `combineRuleWithAll`                       | One rule from `createRule` that checks all the conditions               |
 | `applyMiddleware` of graphql-middleware, for other middleware        | `applyFieldMiddleware`                                                  |
 | graphql-armor, for the query limits                                  | `queryLimitsRule`. Its error messages do not start with `Syntax Error:` |
 | CommonJS and ES module builds                                        | ES modules only, on Node.js 22.18 or later                              |
