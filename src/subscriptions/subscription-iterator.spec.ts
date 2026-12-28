@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { wrapSubscriptionIterator } from './subscription-iterator'
+import { wrapSubscriptionIterator } from './subscription-iterator.js'
 
 const makeIterator = <T>(values: T[], options: { withReturn?: boolean; withThrow?: boolean } = {}) => {
   const { withReturn = true, withThrow = true } = options

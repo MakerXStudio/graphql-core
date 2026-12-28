@@ -1,1 +1,1 @@
-export * from './subscribe-operation'
+export * from './subscribe-operation.js'

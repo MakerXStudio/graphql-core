@@ -23,3 +23,5 @@ jobs:
     uses: makerxstudio/shared-config/.github/workflows/node-trusted-publish.yml@main
     with:
       access: public
+      # Keeps a release candidate off `latest`. Remove this line to release 4.0.0.
+      tag: next

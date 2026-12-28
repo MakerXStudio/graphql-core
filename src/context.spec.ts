@@ -1,8 +1,8 @@
 import type { Logger } from '@makerx/node-common'
 import type { Request } from 'express'
 import { describe, expect, it, vi } from 'vitest'
-import { createContextFactory, type JwtPayload, type LambdaContext } from './context'
-import { User } from './User'
+import { createContextFactory, type JwtPayload, type LambdaContext } from './context.js'
+import { User } from './User.js'
 
 type Headers = Record<string, string | string[] | undefined>
 

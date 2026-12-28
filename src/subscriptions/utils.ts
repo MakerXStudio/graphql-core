@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'http'
-import type { ExtractSubscriptionToken } from './context'
+import type { ExtractSubscriptionToken } from './context.js'
 
 /**
  * Extracts a token from a connection parameter named `authorization` or `Authorization`.

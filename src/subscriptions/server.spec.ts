@@ -6,9 +6,9 @@ import type { AddressInfo } from 'net'
 import { setTimeout as delay } from 'timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
-import type { GraphQLContext, JwtPayload } from '../context'
-import { createSubscriptionContextFactory, type ExtractSubscriptionToken } from './context'
-import { useSubscriptionsServer } from './server'
+import type { GraphQLContext, JwtPayload } from '../context.js'
+import { createSubscriptionContextFactory, type ExtractSubscriptionToken } from './context.js'
+import { useSubscriptionsServer } from './server.js'
 
 // How many times a bump operation has run, so a test can tell that a refused operation did not run.
 let bumps = 0

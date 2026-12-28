@@ -1,5 +1,5 @@
-import type { JwtPayload } from './context'
-import { isNotNil } from './utils'
+import type { JwtPayload } from './context.js'
+import { isNotNil } from './utils.js'
 
 export class User {
   public readonly token: string

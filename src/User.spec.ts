@@ -1,5 +1,5 @@
-import type { JwtPayload } from './context'
-import { User } from './User'
+import type { JwtPayload } from './context.js'
+import { User } from './User.js'
 import { describe, it, expect } from 'vitest'
 
 describe('User', () => {

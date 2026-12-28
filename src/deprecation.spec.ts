@@ -1,7 +1,7 @@
 import { buildSchema, parse } from 'graphql'
 import { describe, expect, it } from 'vitest'
-import type { CollectDeprecatedElementUsageOptions, DeprecatedElementKind, DeprecatedElementUsage } from './deprecation'
-import { collectDeprecatedElementUsage } from './deprecation'
+import type { CollectDeprecatedElementUsageOptions, DeprecatedElementKind, DeprecatedElementUsage } from './deprecation.js'
+import { collectDeprecatedElementUsage } from './deprecation.js'
 
 /**
  * A schema owned by these tests. Every deprecation in a real schema exists to be removed, so

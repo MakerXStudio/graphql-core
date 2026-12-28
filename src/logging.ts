@@ -4,11 +4,11 @@ import { omitBy } from 'es-toolkit/compat'
 import type { ExecutionArgs, GraphQLFormattedError } from 'graphql'
 import { OperationTypeNode, print } from 'graphql'
 import type { ExecutionResult } from 'graphql-ws'
-import type { GraphQLContext } from './context'
-import type { DeprecatedElementUsage } from './deprecation'
-import { collectDeprecatedElementUsage } from './deprecation'
-import { isIntrospectionQuery } from './operation'
-import { isNil } from './utils'
+import type { GraphQLContext } from './context.js'
+import type { DeprecatedElementUsage } from './deprecation.js'
+import { collectDeprecatedElementUsage } from './deprecation.js'
+import { isIntrospectionQuery } from './operation.js'
+import { isNil } from './utils.js'
 
 type LogFunction = Logger['info']
 export type LoggerLogFunctions<T extends Logger> = {
