@@ -1,5 +1,5 @@
 import type { GraphQLResolveInfo, GraphQLSchema } from 'graphql'
-import { isObjectType } from 'graphql'
+import { isIntrospectionType, isObjectType } from 'graphql'
 import type { GraphQLContext } from './context.js'
 import { wrapFields } from './field-middleware.js'
 import type { Primitive } from './type-utils.js'
@@ -41,14 +41,21 @@ class Rule implements ShieldRule {
     this.name = name
     this.cache = cache
     this[evaluate] = (parent, args, context, info) => {
-      const results = cache === 'contextual' ? resultsOf(context, info) : undefined
-      if (!results) return fn(parent, args, context, info)
-      let result = results.get(this)
-      if (result === undefined) {
-        result = fn(parent, args, context, info)
-        results.set(this, result)
+      if (cache !== 'contextual') return fn(parent, args, context, info)
+      const outcomes = outcomesOf(context, info)
+      let outcome = outcomes.get(this)
+      if (!outcome) {
+        try {
+          const result = fn(parent, args, context, info)
+          outcome = () => result
+        } catch (error) {
+          outcome = () => {
+            throw error
+          }
+        }
+        outcomes.set(this, outcome)
       }
-      return result
+      return outcome()
     }
   }
 }
@@ -57,27 +64,27 @@ const isRule = (value: unknown): value is ShieldRule => typeof value === 'object
 
 const isPromise = <T>(value: MaybePromise<T>): value is Promise<T> => typeof (value as Promise<T> | undefined)?.then === 'function'
 
-type Results = Map<ShieldRule, MaybePromise<RuleResult>>
+/** Gives the result of a rule again, or throws its error again. */
+type Outcomes = Map<ShieldRule, () => MaybePromise<RuleResult>>
 
-const contexts = new WeakMap<object, WeakMap<object, Results>>()
+const runs = new WeakMap<object, Map<unknown, Outcomes>>()
 
 /**
- * The results of the contextual rules for one run of an operation.
+ * The outcomes of the contextual rules for one run of an operation, so two operations that share a context do not share them.
  *
- * graphql-js makes one `variableValues` object each time it runs an operation, so two operations that share a context do not
- * share results. GraphQL 17 keeps that object for all events of a subscription. An event has its own path object for the root
+ * GraphQL 17 makes one helpers object for each run. It can keep one `variableValues` object for several runs. GraphQL 16 has no
+ * helpers, and makes a `variableValues` object for each run. Each event of a subscription has its own path object for the root
  * field, whatever its payload, so that is the key in a subscription.
  */
-function resultsOf(context: unknown, info: GraphQLResolveInfo): Results | undefined {
-  if (typeof context !== 'object' || context === null) return undefined
+function outcomesOf(context: unknown, info: GraphQLResolveInfo & { getAsyncHelpers?: () => object }): Outcomes {
   let root = info.path
   while (root.prev) root = root.prev
-  const run = info.operation.operation === 'subscription' ? root : info.variableValues
-  let runs = contexts.get(context)
-  if (!runs) contexts.set(context, (runs = new WeakMap()))
-  let results = runs.get(run)
-  if (!results) runs.set(run, (results = new Map()))
-  return results
+  const run = info.operation.operation === 'subscription' ? root : (info.getAsyncHelpers?.() ?? info.variableValues)
+  let contexts = runs.get(run)
+  if (!contexts) runs.set(run, (contexts = new Map()))
+  let outcomes = contexts.get(context)
+  if (!outcomes) contexts.set(context, (outcomes = new Map()))
+  return outcomes
 }
 
 /**
@@ -106,15 +113,37 @@ export type ShieldOptions = {
 
 type RuleTree = Record<string, ShieldRule | Record<string, ShieldRule | undefined> | undefined>
 
+/** Accepts a plain object or a module namespace, also from another realm, such as a Jest test. */
+const isMap = (value: unknown) => ['[object Object]', '[object Module]'].includes(Object.prototype.toString.call(value))
+
+function assertOwnKeys(map: object, name: string) {
+  for (const key in map) if (!Object.hasOwn(map, key)) throw new Error(`${name} inherits ${key}. List each rule on the object itself`)
+}
+
+/** A deep merge of field rules into a rule writes them onto the rule, where they have no effect. */
+function assertNotMerged(rule: ShieldRule, name: string) {
+  const { name: ruleName, cache, ...others } = rule
+  if (typeof ruleName !== 'string' || typeof cache !== 'string' || Object.keys(others).length > 0)
+    throw new Error(`The rule of ${name} also holds other rules. Do not merge field rules into a rule. Use '*' for the rest of a type`)
+}
+
 function assertRulesMatchSchema(schema: GraphQLSchema, rules: RuleTree) {
+  if (!isMap(rules)) throw new Error('The rules are not an object')
+  assertOwnKeys(rules, 'The rules object')
   for (const [typeName, entry] of Object.entries(rules)) {
     const type = schema.getType(typeName)
     if (!isObjectType(type)) throw new Error(`The rules name ${typeName}, which is not an object type of the schema`)
-    if (isRule(entry)) continue
-    if (!entry) throw new Error(`The rules have no rule for ${typeName}`)
+    if (isIntrospectionType(type)) throw new Error(`The rules name ${typeName}, but a rule cannot check an introspection type`)
+    if (isRule(entry)) {
+      assertNotMerged(entry, typeName)
+      continue
+    }
+    if (!entry || !isMap(entry)) throw new Error(`The rules have no rule for ${typeName}`)
+    assertOwnKeys(entry, `The rules for ${typeName}`)
     for (const [field, rule] of Object.entries(entry)) {
       if (field !== '*' && !Object.hasOwn(type.getFields(), field)) throw new Error(`The rules name an unknown field: ${typeName}.${field}`)
       if (!isRule(rule)) throw new Error(`The rules have no rule for ${typeName}.${field}`)
+      assertNotMerged(rule, `${typeName}.${field}`)
     }
   }
 }
@@ -122,7 +151,8 @@ function assertRulesMatchSchema(schema: GraphQLSchema, rules: RuleTree) {
 function findRule(rules: RuleTree, typeName: string, field: string): ShieldRule | undefined {
   const entry = Object.hasOwn(rules, typeName) ? rules[typeName] : undefined
   if (!entry || isRule(entry)) return entry
-  return Object.hasOwn(entry, field) ? entry[field] : entry['*']
+  const key = Object.hasOwn(entry, field) ? field : '*'
+  return Object.hasOwn(entry, key) ? entry[key] : undefined
 }
 
 /**
@@ -130,7 +160,8 @@ function findRule(rules: RuleTree, typeName: string, field: string): ShieldRule 
  *
  * A field uses its own rule, then the `'*'` rule of its type, then `fallbackRule`. A rule that throws refuses the field. An
  * error that a resolver throws passes through.
- * @throws When the rules name a type or a field that the schema does not have, or when a listed field has no rule.
+ * @throws When the rules name an introspection type, or a type or a field that the schema does not have.
+ * @throws When a listed type or field has no rule, inherits its rule, or has a rule that field rules were merged into.
  *
  * Usage:
  * import { Resolvers } from '../generated/types'
@@ -151,6 +182,7 @@ export function applyPermissions<TRootResolvers>(
 ): GraphQLSchema {
   const tree = rules as RuleTree
   if (!isRule(fallbackRule)) throw new Error('fallbackRule is not a rule')
+  assertNotMerged(fallbackRule, 'fallbackRule')
   assertRulesMatchSchema(schema, tree)
   const refuse = (error: unknown): never => {
     throw debug ? error : fallbackError

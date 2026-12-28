@@ -1,10 +1,10 @@
 import { mapSchema, MapperKind } from '@graphql-tools/utils'
 import type { GraphQLFieldResolver, GraphQLResolveInfo, GraphQLSchema } from 'graphql'
-import { defaultFieldResolver, isObjectType } from 'graphql'
+import { defaultFieldResolver, isIntrospectionType, isObjectType } from 'graphql'
 
 /** Runs around a field. It calls `resolve` to go on, or throws to refuse. */
 export type FieldMiddleware<TContext = any, TParent = any, TArgs = any> = (
-  resolve: GraphQLFieldResolver<TParent, TContext>,
+  resolve: GraphQLFieldResolver<TParent, TContext, TArgs>,
   parent: TParent,
   args: TArgs,
   context: TContext,
@@ -43,7 +43,9 @@ export function wrapFields(schema: GraphQLSchema, select: (type: string, field: 
 export function applyFieldMiddleware(schema: GraphQLSchema, middleware: FieldMiddleware | FieldMiddlewareMap): GraphQLSchema {
   if (typeof middleware === 'function') return wrapFields(schema, () => middleware)
   for (const [type, value] of Object.entries(middleware)) {
-    if (!isObjectType(schema.getType(type))) throw new Error(`The middleware names ${type}, which is not an object type of the schema`)
+    const schemaType = schema.getType(type)
+    if (!isObjectType(schemaType)) throw new Error(`The middleware names ${type}, which is not an object type of the schema`)
+    if (isIntrospectionType(schemaType)) throw new Error(`The middleware names ${type}, but it cannot run on an introspection type`)
     if (typeof value !== 'function') throw new Error(`The middleware of ${type} is not a function`)
   }
   return wrapFields(schema, (type) => (Object.hasOwn(middleware, type) ? middleware[type] : undefined))

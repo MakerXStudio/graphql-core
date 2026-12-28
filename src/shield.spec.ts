@@ -1,6 +1,7 @@
 import { makeExecutableSchema } from '@graphql-tools/schema'
 import { merge } from 'es-toolkit/compat'
 import type { ExecutionResult } from 'graphql'
+import * as graphql from 'graphql'
 import { buildSchema as buildGraphQLSchema, execute, GraphQLError, parse, subscribe } from 'graphql'
 import { describe, expect, it, vi } from 'vitest'
 import type { ShieldOptions, ShieldRule } from './shield.js'
@@ -127,8 +128,31 @@ describe('applyPermissions', () => {
     ['a field with an undefined rule', { Query: { a: undefined } }, 'Query.a'],
     ['a type with an undefined entry', { Query: undefined }, 'Query'],
     ['a value that is not a rule', { Query: { a: () => true } }, 'Query.a'],
+    ['an introspection type', { __Type: deny }, '__Type'],
+    ['a type with a number', { Query: 5 }, 'Query'],
+    ['a type with a function', { Query: () => true }, 'Query'],
+    ['a type with an array', { Query: [deny] }, 'Query'],
+    ['a type with a Map', { Query: new Map([['a', deny]]) }, 'Query'],
+    ['rules that are not an object', [], 'not an object'],
+    ["an inherited '*' rule", { Query: Object.create({ '*': allow }) }, 'inherits *'],
+    ['an inherited field rule', { Query: Object.create({ a: deny }) }, 'inherits a'],
+    ['an inherited type', Object.create({ Query: deny }), 'inherits Query'],
   ])('throws for %s', (_, rules, name) => {
     expect(() => protect(rules as unknown as Rules)).toThrow(name)
+  })
+
+  it.each(['a', 'name', 'cache'])('throws when a deep merge writes a rule for the field %s onto a rule', (field) => {
+    const admit = () => createRule('admit')(() => true)
+    const source = buildGraphQLSchema('type Query { a: Int name: Int cache: Int }')
+    const merged = merge({}, { Query: admit() }, { Query: { [field]: deny } })
+    expect(() => applyPermissions(source, merged as Rules, { fallbackRule: deny })).toThrow('The rule of Query also holds other rules')
+    const { fallbackRule } = merge({}, { fallbackRule: admit() }, { fallbackRule: { [field]: deny } })
+    expect(() => applyPermissions(source, {}, { fallbackRule })).toThrow('The rule of fallbackRule also holds other rules')
+  })
+
+  it('accepts rules with no prototype', async () => {
+    const Query = Object.assign(Object.create(null), { a: allow })
+    expect((await run(protect({ Query }), '{ a b }')).data).toEqual({ a: 1, b: null })
   })
 
   it('throws when the fallback rule is missing', () => {
@@ -255,9 +279,36 @@ describe('rule cache', () => {
     expect((await run(schema, '{ a b }')).data).toEqual({ a: 1, b: null })
   })
 
-  it('runs a contextual rule when the operation has no context', async () => {
-    const schema = protect({}, { fallbackRule: createRule('rule', { cache: 'contextual' })(() => true) })
-    expect((await execute({ schema, document: parse('{ a }') })).data).toEqual({ a: 1 })
+  it.each([undefined, null, 'user-1'])('runs a contextual rule once in each operation when the context is %s', async (contextValue) => {
+    const fn = vi.fn(() => true)
+    const schema = protect({}, { fallbackRule: createRule('rule', { cache: 'contextual' })(fn) })
+    expect((await execute({ schema, document: parse('{ a b }'), contextValue })).data).toEqual({ a: 1, b: 2 })
+    expect(fn).toHaveBeenCalledTimes(1)
+    await execute({ schema, document: parse('{ a b }'), contextValue })
+    expect(fn).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['throws', throws(new Error('broken rule'))],
+    ['rejects', async () => throws(new Error('broken rule'))()],
+  ])('runs a contextual rule that %s once in an operation', async (_, broken) => {
+    const fn = vi.fn(broken)
+    const schema = protect({}, { fallbackRule: createRule('rule', { cache: 'contextual' })(fn), debug: true })
+    const { data, errors } = await run(schema, '{ a b }')
+    expect(data).toEqual({ a: null, b: null })
+    expect(errors!.map((e) => e.message)).toEqual(['broken rule', 'broken rule'])
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  // Only GraphQL 17 can run the same validated arguments again.
+  it.runIf('executeRootSelectionSet' in graphql)('does not keep a result when validated arguments run again', async () => {
+    const { validateExecutionArgs, executeRootSelectionSet } = graphql as any
+    const context = { active: true }
+    const isActive = createRule<typeof context>('isActive', { cache: 'contextual' })((_, __, { active }) => active)
+    const args = validateExecutionArgs({ schema: protect({}, { fallbackRule: isActive }), document: parse('{ a }'), contextValue: context })
+    expect((await executeRootSelectionSet(args)).data).toEqual({ a: 1 })
+    context.active = false
+    expect((await executeRootSelectionSet(args)).data).toEqual({ a: null })
   })
 })
 

@@ -20,7 +20,7 @@ jobs:
       test-script: npm run test:ci
       run-build: true
 
-  # The lock file holds GraphQL 17. This job runs the types and the tests on GraphQL 16.
+  # The lock file holds GraphQL 17. This job runs the types, the tests and the build on GraphQL 16.
   graphql_16:
     uses: makerxstudio/shared-config/.github/workflows/node-ci.yml@main
     with:
@@ -30,3 +30,4 @@ jobs:
       test-results-name: Test results (GraphQL 16)
       pre-test-script: npm install --no-save graphql@16
       test-script: npm run check-types && npm run test:ci
+      run-build: true

@@ -62,6 +62,24 @@ describe('applyFieldMiddleware', () => {
     expect(() => applyFieldMiddleware(schema, { Nope: record([]) })).toThrow('Nope')
   })
 
+  it('throws for an introspection type', () => {
+    expect(() => applyFieldMiddleware(schema, { __Type: record([]) })).toThrow('__Type')
+  })
+
+  it('types the arguments that the middleware passes on', async () => {
+    const source = makeExecutableSchema({
+      typeDefs: 'type Query { double(n: Int!): Int }',
+      resolvers: { Query: { double: (_: unknown, { n }: { n: number }) => n * 2 } },
+    })
+    const addOne: FieldMiddleware<unknown, unknown, { n: number }> = (resolve, parent, args, context, info) => {
+      // @ts-expect-error `n` is required.
+      const wrong: Parameters<typeof resolve>[1] = {}
+      return resolve(parent, { ...wrong, n: args.n + 1 }, context, info)
+    }
+    const result = await execute({ schema: applyFieldMiddleware(source, { Query: addOne }), document: parse('{ double(n: 1) }') })
+    expect(result.data).toEqual({ double: 4 })
+  })
+
   it('throws for a type that is not an object type, and for a type with no middleware', () => {
     const withInterface = makeExecutableSchema({ typeDefs: 'interface Node { id: Int } type Query implements Node { id: Int }' })
     expect(() => applyFieldMiddleware(withInterface, { Node: record([]) })).toThrow('Node')

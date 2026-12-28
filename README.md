@@ -225,7 +225,9 @@ A field uses the first of these rules that exists:
 | `fallbackError` | The error of a refused field. Defaults to `unauthorisedError()`.                                             |
 | `debug`         | Returns the error that a rule throws, in place of `fallbackError`. A rule that throws always refuses access. |
 
-- `applyPermissions` throws when the rules name a type or a field that the schema does not have, or when a listed field has no rule.
+- `applyPermissions` throws when the rules name a type or a field that the schema does not have, or when a listed type or field has no rule. It also throws when an object of rules inherits a rule from its prototype.
+- Do not deep merge the rules of fields into the rule of a whole type, such as `{ Query: allow }` with `{ Query: { user: deny } }`. The merge writes `user` onto the `allow` rule, and `applyPermissions` throws. Use `{ Query: { '*': allow } }` as the base.
+- A rule cannot check an introspection type, such as `__Type`. To refuse introspection, turn it off in the GraphQL server.
 - A subscription field is checked when the client subscribes, before the source starts, and again for each event. At subscribe, `parent` is the root value of the operation. For an event, `parent` is the payload.
 - An error that a resolver throws passes through unchanged.
 - A rule serialises as `{ name, cache }`, so a snapshot test shows which rule each field has. It does not show a change to what a rule checks.
